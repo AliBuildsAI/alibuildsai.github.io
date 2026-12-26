@@ -1,5 +1,5 @@
 ---
-date: 2027-01-05
+date: 2026-12-26
 description: What 15 small SFT runs on a 1B model taught me about weight precision, epochs, data, LoRA and prompt masking.
 image: bf16_vs_fp32.png
 ---
