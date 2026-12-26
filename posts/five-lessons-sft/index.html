@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Five lessons from 15 small SFT runs</title>
+<meta name="description" content="What 15 small SFT runs on a 1B model taught me about weight precision, epochs, data, LoRA and prompt masking.">
+<link rel="canonical" href="https://alibuildsai.github.io/posts/five-lessons-sft/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Five lessons from 15 small SFT runs">
+<meta property="og:description" content="What 15 small SFT runs on a 1B model taught me about weight precision, epochs, data, LoRA and prompt masking.">
+<meta property="og:url" content="https://alibuildsai.github.io/posts/five-lessons-sft/">
+<meta property="og:image" content="https://alibuildsai.github.io/posts/five-lessons-sft/bf16_vs_fp32.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+<a class="name" href="/">Ali Mirzaei</a>
+<nav><a href="https://github.com/AliBuildsAI">GitHub</a> <a href="https://x.com/ali_mirzaei_en">X</a> <a href="https://www.linkedin.com/in/alibuildsai">LinkedIn</a></nav>
+</header>
+<main>
+<article>
+<h1>Five lessons from 15 small SFT runs</h1>
+<p class="subtitle">Notes from the RLHF Book, part 1: supervised fine-tuning</p>
+<p class="date"><time datetime="2027-01-05">January 5, 2027</time></p>
+<p>I'm working through Nathan Lambert's <a href="https://rlhfbook.com">RLHF Book</a> and running my own experiments on every chapter that comes with code. This series is what I learn along the way. Part 1 is about <a href="https://rlhfbook.com/c/04-instruction-tuning">chapter 4, instruction fine-tuning</a>.</p>
+<p>Everything here builds on Nathan's work. He made the book free to read online, recorded lectures for it, and published <a href="https://github.com/natolambert/rlhf-book/tree/main/code/instruction_tuning">small training scripts</a> that run on one GPU, with public logs to compare against. That's a rare gift to people learning this field. If SFT is new to you, read his chapter first. If you know SFT, skip to lesson 1.</p>
+<h2 id="the-setup-in-one-minute">The setup in one minute</h2>
+<p>SFT uses the same loss as pretraining, on text formatted as a chat, and counts only the tokens of the assistant's answer.</p>
+<p>The book's example trains <a href="https://huggingface.co/allenai/OLMo-2-0425-1B">OLMo-2 1B</a> on <a href="https://huggingface.co/datasets/HuggingFaceH4/no_robots">No Robots</a>, 9,500 conversations written by people. It runs for 3 epochs with a batch size of 32 and a learning rate of <span class="number">5e-6</span>.</p>
+<p>It works nicely. Ask the base model "What is the capital of France?" and it replies with more questions. By step 300 it says "The capital of France is Paris." and stops.</p>
+<p>I added one measurement, the loss on 500 test rows the model never trains on, and then changed one thing at a time. That took 15 runs, about 11 hours of training and roughly $17. <strong>The untrained model has a test loss of 2.135</strong>, so that's the number to beat.</p>
+<h2 id="1-with-a-small-learning-rate-bf16-weights-lose-most-of-their-updates">1. With a small learning rate, bf16 weights lose most of their updates</h2>
+<p>The example stores the weights in bf16, which helps it fit on a 24 GB GPU. I ran it again with fp32 weights, keeping the data, the order and the learning rate the same.</p>
+<figure><picture><source media="(max-width: 600px)" srcset="bf16_vs_fp32_phone.png" width="1175" height="1225"><img src="bf16_vs_fp32.png" alt="Test loss with bf16 and fp32 weights over three epochs" width="1800" height="1040"></picture></figure>
+<p>After one epoch, test loss was 2.078 with bf16 weights and 2.036 with fp32. The bf16 run looked converged. In fact, most of its updates were being rounded away.</p>
+<p>bf16 keeps only two to three significant digits. Near a weight of 0.02, the next bf16 number is 0.00012 away, but an Adam step at this learning rate is about 0.000005. So the result rounds back to where it started, every time:</p>
+<pre><code class="language-text">0.02 plus 0.000005, 1,000 times
+  fp32   0.025
+  bf16   0.0200195  (never moved)
+</code></pre>
+<p>I took one real optimizer step at this learning rate and counted: only 3.4% of the weights changed.</p>
+<p>The standard fix is mixed precision, which stores the weights in fp32 and does the matrix math in bf16. It gave the same loss as full fp32 and was three times faster per step. The price is memory: a peak of 33 GiB instead of 16. (The book's reward model code already works this way.) Keeping bf16 and raising the learning rate 10 times also recovered most of the gap, reaching 2.041.</p>
+<p><strong>The lesson:</strong> a learning rate only means something together with the precision of your weights. If you copy one from a config, check the other.</p>
+<h2 id="2-one-epoch-beat-three">2. One epoch beat three</h2>
+<p>Look at the fp32 line again. Its best point is the end of epoch 1, the last moment when every row is still new.</p>
+<p>Over the next two epochs, the average training loss improved by 0.22. The test loss got worse by 0.011. That's a small cost, but the direction matters: training loss said "keep going" and test loss said "stop".</p>
+<p><strong>The lesson:</strong> once rows start repeating, training loss partly measures memorizing. Without held-out data, you can't see where that begins.</p>
+<h2 id="3-extra-steps-helped-only-when-the-rows-were-new">3. Extra steps helped only when the rows were new</h2>
+<p>If a run on less data does worse, is that because of the data, or because it took fewer steps? To separate them, I ran a 2 x 2:</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Test loss</th>
+<th>111 steps</th>
+<th>296 steps</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>1,184 rows, repeated</strong></td>
+<td>2.071</td>
+<td><strong>2.332</strong></td>
+</tr>
+<tr>
+<td><strong>Every row new</strong></td>
+<td>2.050</td>
+<td>2.041</td>
+</tr>
+</tbody>
+</table></div>
+<p>With new rows, more steps helped a little. But eight passes over the same 1,184 rows ended <strong>worse than the untrained model</strong>.</p>
+<figure><picture><source media="(max-width: 600px)" srcset="repeated_rows_phone.png" width="1175" height="1225"><img src="repeated_rows.png" alt="Training loss falls while test loss rises when rows repeat" width="1800" height="1040"></picture></figure>
+<p>The training loss looked great the whole time, falling to 1.18. The sample answers looked normal too. Only the test loss showed the problem.</p>
+<p>One more surprise: a single pass over 1,184 rows already gave about 80% of the improvement I got from all 9,500.</p>
+<p><strong>The lesson:</strong> for a small job like this, spend your effort on more good rows, not on more passes.</p>
+<h2 id="4-lora-matched-full-fine-tuning-with-half-the-memory">4. LoRA matched full fine-tuning with half the memory</h2>
+<p><a href="https://arxiv.org/abs/2106.09685">LoRA</a> freezes the model and trains a small add-on next to each weight matrix. I used rank 16 on every linear layer inside the transformer blocks, for one epoch:</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th></th>
+<th>Trained weights</th>
+<th>Test loss</th>
+<th>Peak memory</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Full fine-tuning</td>
+<td>1,485 million</td>
+<td>2.041</td>
+<td>16.4 GiB</td>
+</tr>
+<tr>
+<td>LoRA</td>
+<td>12 million (0.8%)</td>
+<td>2.042</td>
+<td>8.2 GiB</td>
+</tr>
+</tbody>
+</table></div>
+<p>I tried three LoRA learning rates from <span class="number">1e-4</span> to <span class="number">1e-3</span>, and all of them landed within 0.004 of each other. LoRA wasn't faster, though. Each step took about 12% longer, because the full model still runs, plus the add-ons.</p>
+<p><strong>The lesson:</strong> when the job is mostly learning a format from a small dataset, LoRA is a strong first choice. I wouldn't assume the same when there's much more to learn.</p>
+<h2 id="5-masking-the-prompt-made-no-measurable-difference-here">5. Masking the prompt made no measurable difference here</h2>
+<p>Hiding the user's prompt from the loss is standard practice. I turned it off, and test loss on the answers went from 2.041 to 2.043. Compared row by row, that difference is about the size of the noise.</p>
+<p>The likely reason is that answers already make up 63% of the tokens in this dataset. I'd still mask, because it's free. I'd also expect it to matter much more with long prompts and short answers, such as documents or tool outputs, but I haven't tested that.</p>
+<p><strong>The lesson:</strong> some standard choices matter a lot, and some barely matter for your data. It's cheap to find out which.</p>
+<h2 id="what-id-do-in-a-real-project">What I'd do in a real project</h2>
+<ul>
+<li>Store the weights in fp32 and do the math in bf16. If memory doesn't allow it, choose the learning rate with rounding in mind.</li>
+<li>Measure held-out loss every few dozen steps, and keep the best checkpoint.</li>
+<li>Start with one epoch.</li>
+<li>For a small job, try LoRA first.</li>
+<li><strong>Before comparing with someone else's run, compare the loss before any training.</strong> Mine didn't match the public log at first. Nothing had been learned yet, so the optimizer couldn't be the cause. It turned out that a library version was splitting the text differently, and a <a href="https://github.com/natolambert/rlhf-book/pull/556">small fix</a> is now in the repo.</li>
+</ul>
+<h2 id="what-this-doesnt-show">What this doesn't show</h2>
+<p>This is one model, one dataset and one seed per run. The baseline in lessons 3 to 5 is bf16 weights with a learning rate of <span class="number">5e-5</span>, not the best setup from lesson 1, and the LoRA add-ons are in fp32. And test loss tells you how well a model predicts human answers, not how good its own answers are. For that, you'd need to judge real generations.</p>
+<h2 id="thank-you-nathan">Thank you, Nathan</h2>
+<p>I learned this much because someone took the time to write the book, share working code and publish the logs. If you want to understand post-training, start with the <a href="https://rlhfbook.com">RLHF Book</a>, then run its code and break something. It's also available <a href="https://www.manning.com/books/reinforcement-learning-from-human-feedback">in print</a>.</p>
+<p>Next in the series: chapter 5, reward models.</p>
+<p><em>Code, configs and logs: <a href="https://github.com/AliBuildsAI/rlhf-book-experiments/tree/main/01-sft">github.com/AliBuildsAI/rlhf-book-experiments</a>. I ran these experiments with help from Claude Code. This is a personal project, and the views are my own.</em></p>
+</article>
+</main>
+</body>
+</html>
