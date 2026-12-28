@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Five lessons from 15 small reward model runs</title>
+<meta name="description" content="What 15 small reward model runs taught me about length, random seeds, noisy labels and overconfidence.">
+<link rel="canonical" href="https://alibuildsai.github.io/posts/five-lessons-reward-models/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Five lessons from 15 small reward model runs">
+<meta property="og:description" content="What 15 small reward model runs taught me about length, random seeds, noisy labels and overconfidence.">
+<meta property="og:url" content="https://alibuildsai.github.io/posts/five-lessons-reward-models/">
+<meta property="og:image" content="https://alibuildsai.github.io/posts/five-lessons-reward-models/one_run.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+<a class="name" href="/">Ali Mirzaei</a>
+<nav><a href="https://github.com/AliBuildsAI">GitHub</a> <a href="https://x.com/ali_mirzaei_en">X</a> <a href="https://www.linkedin.com/in/alibuildsai">LinkedIn</a></nav>
+</header>
+<main>
+<article>
+<h1>Five lessons from 15 small reward model runs</h1>
+<p class="subtitle">Notes from the RLHF Book, part 2: reward models</p>
+<p class="date"><time datetime="2026-12-27">December 27, 2026</time></p>
+<p>A reward model scores an answer with one number. In RLHF, a language model is then trained to get a high score. So whatever the reward model wrongly likes, the language model learns to produce.</p>
+<p>This is part 2 of my notes on Nathan Lambert's <a href="https://rlhfbook.com">RLHF Book</a>. <a href="https://alibuildsai.github.io/posts/five-lessons-sft/">Part 1</a> was about supervised fine-tuning. Here I use the preference reward model from <a href="https://rlhfbook.com/c/05-reward-models">chapter 5</a>, with <a href="https://github.com/natolambert/rlhf-book/tree/main/code/reward_models">Nathan's code</a> and settings as the baseline.</p>
+<h2 id="the-setup-in-one-minute">The setup in one minute</h2>
+<p>The training data is pairs of answers to the same question, where one was judged better. The model scores each answer on its own, and the Bradley-Terry loss pushes the better one's reward above the other's.</p>
+<ul>
+<li><strong>Model:</strong> <a href="https://huggingface.co/Qwen/Qwen3-0.6B-Base">Qwen3 0.6B</a> with one extra linear layer that outputs the reward.</li>
+<li><strong>Data:</strong> about 4,200 pairs from <a href="https://huggingface.co/datasets/argilla/ultrafeedback-binarized-preferences-cleaned">UltraFeedback</a>, where GPT-4 did the judging. Two epochs.</li>
+<li><strong>Tests:</strong> 3,684 unseen pairs from the same dataset (<strong>held-out</strong>), and about 3,000 pairs from <a href="https://arxiv.org/abs/2403.13787">RewardBench</a>, which has other kinds of questions.</li>
+</ul>
+<p>Accuracy means how often the better answer gets the higher reward. I trained five versions, three times each with different random seeds. That took under 8 GPU hours and about $9.</p>
+<h2 id="1-compare-accuracy-with-a-rule-that-needs-no-model">1. Compare accuracy with a rule that needs no model</h2>
+<p>The baseline picks the better answer in 77% of the held-out pairs. That sounds decent, until you try a rule without any model: <strong>always pick the longer answer. It gets 66%.</strong></p>
+<p>So I split the test pairs by length:</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Held-out pairs</th>
+<th>Longer wins</th>
+<th>Reward model</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>All</td>
+<td>66%</td>
+<td>77%</td>
+</tr>
+<tr>
+<td>Better answer is longer</td>
+<td>100%</td>
+<td>84%</td>
+</tr>
+<tr>
+<td>Better answer is shorter</td>
+<td>0%</td>
+<td>62%</td>
+</tr>
+</tbody>
+</table></div>
+<p>The model did learn more than length. But when the better answer is the shorter one, it's much weaker. On RewardBench, it drops to 43% there, which is worse than a coin flip.</p>
+<p><strong>The lesson:</strong> put the score of the simplest rule next to every accuracy, and split the test set by the shortcut you're worried about.</p>
+<h2 id="2-one-run-per-setting-fooled-me-twice">2. One run per setting fooled me twice</h2>
+<p>At first, I ran each experiment once. Two results stood out on RewardBench. Balancing the training data by length seemed to ruin the model. And 10% wrong labels seemed to <em>improve</em> it. I even had an explanation ready for the first one.</p>
+<p>Then I ran everything twice more, changing only the random seed.</p>
+<figure><picture><source media="(max-width: 600px)" srcset="one_run_phone.png" width="1000" height="1080"><img src="one_run.png" alt="RewardBench accuracy of three runs for each of three settings" width="1800" height="1000"></picture></figure>
+<p>Both surprises were gone. With 10% wrong labels, the same data and settings gave 48%, 62% and 70%.</p>
+<p>The held-out pairs hide this. The three baseline runs were within one point of each other there. On the RewardBench pairs where the better answer is shorter, they were 10 points apart. My guess is that the training data says little about such cases, so the random start decides more.</p>
+<p><strong>The lesson:</strong> run a few seeds before you explain a result. For the rest of this post, I only call something a difference if all three runs land on the same side of all three baseline runs, and the gap is more than two standard errors.</p>
+<h2 id="3-balancing-the-data-removed-most-of-the-length-habit">3. Balancing the data removed most of the length habit</h2>
+<p>In this dataset, the better answer is the longer one about twice as often as the shorter one. I took more pairs, dropped some until both cases were equally common, and trained on the same number as before.</p>
+<figure><picture><source media="(max-width: 600px)" srcset="length_gap_phone.png" width="1000" height="1080"><img src="length_gap.png" alt="Accuracy when the better answer is shorter or longer, before and after balancing" width="1800" height="1000"></picture></figure>
+<p>The gap shrank from 22 points to 8. Overall accuracy went from 77% to 74%, but the runs overlap, so I can't say if that drop is real. A small drop would make sense, because the held-out pairs have the same length habit as the original data.</p>
+<p><strong>The lesson:</strong> if you can measure a shortcut, you can often balance it away. Check the overall score too, because the shortcut was earning points.</p>
+<h2 id="4-without-clean-labels-you-cant-tell-how-good-the-model-is">4. Without clean labels, you can't tell how good the model is</h2>
+<p>I swapped the two answers in some of the training pairs, to imitate labeling mistakes:</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Labels swapped</th>
+<th>Held-out pairs, clean labels</th>
+<th>Validation pairs, same mistakes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>None</td>
+<td>77%</td>
+<td>77%</td>
+</tr>
+<tr>
+<td>10%</td>
+<td>73%</td>
+<td>68%</td>
+</tr>
+<tr>
+<td>25%</td>
+<td>68%</td>
+<td>60%</td>
+</tr>
+</tbody>
+</table></div>
+<p>The right column is the training script's own validation set, 465 pairs with the same share of swapped labels.</p>
+<p>With a quarter of the labels wrong, the model lost 8 points. If I had only looked at the validation set, I would have reported a loss of 17. About half of that comes from the test labels, not from the model.</p>
+<p><strong>The lesson:</strong> if you can only afford to check some labels carefully, check the test set first.</p>
+<h2 id="5-a-second-epoch-bought-confidence-not-skill">5. A second epoch bought confidence, not skill</h2>
+<p>I compared two epochs on 4,200 pairs with one epoch on twice as many. The number of training steps is almost the same.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Held-out pairs</th>
+<th>Two epochs</th>
+<th>One epoch, twice the pairs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Accuracy</td>
+<td>76.7%</td>
+<td>78.4%</td>
+</tr>
+<tr>
+<td>Loss (lower is better)</td>
+<td>0.56</td>
+<td>0.44</td>
+</tr>
+<tr>
+<td>How often it's right when it's more than 90% sure</td>
+<td>88%</td>
+<td>96%</td>
+</tr>
+</tbody>
+</table></div>
+<p>Accuracy improved a little, and the loss improved a lot. After a second pass over the same pairs, the model puts larger gaps between the two rewards without being right more often. That matters in RLHF, because a confident mistake is exactly what the language model can exploit.</p>
+<p>In all three baseline runs, the best validation loss came before the second epoch started. It was the same story <a href="https://alibuildsai.github.io/posts/five-lessons-sft/">in part 1</a>: new rows help more than repeated ones.</p>
+<p><strong>The lesson:</strong> for a reward model, watch the loss and not only the accuracy. Stop when the loss turns.</p>
+<h2 id="what-id-do-in-a-real-project">What I'd do in a real project</h2>
+<ul>
+<li>Report "longer wins" next to every accuracy, and the accuracy on pairs where the better answer is shorter.</li>
+<li>Run at least three seeds before believing a difference, above all on a benchmark that looks different from the training data.</li>
+<li>Keep a small test set with labels I trust.</li>
+<li>Start with one epoch, and spend the budget on more pairs.</li>
+</ul>
+<p>I opened a <a href="https://github.com/natolambert/rlhf-book/pull/559">pull request</a> that adds a RewardBench evaluation to the book's code, with "longer wins" printed next to every score.</p>
+<h2 id="what-this-doesnt-show">What this doesn't show</h2>
+<p>This is one small model and one dataset, with GPT-4's preferences instead of people's. Three seeds give a rough idea of the spread, not an exact one. My wrong labels are random, while real mistakes have patterns. And I never trained a language model with these rewards, which is the test that counts in the end.</p>
+<h2 id="thank-you-nathan">Thank you, Nathan</h2>
+<p>As in part 1, all of this starts from Nathan's <a href="https://rlhfbook.com">book</a> and code. If reward models are new to you, read <a href="https://rlhfbook.com/c/05-reward-models">his chapter</a> first. It also covers outcome and process reward models, which I left out here.</p>
+<p><em>Code, configs and results: <a href="https://github.com/AliBuildsAI/rlhf-book-experiments/tree/main/02-reward-models">github.com/AliBuildsAI/rlhf-book-experiments</a>. I ran these experiments with help from Claude Code. This is a personal project, and the views are my own.</em></p>
+</article>
+</main>
+</body>
+</html>
