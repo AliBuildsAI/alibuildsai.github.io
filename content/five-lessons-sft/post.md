@@ -39,17 +39,19 @@ bf16 keeps only two to three significant digits. Near a weight of 0.02, the next
 
 I took one real optimizer step at this learning rate and counted: only 3.4% of the weights changed.
 
-The standard fix is mixed precision, which stores the weights in fp32 and does the matrix math in bf16. It gave the same loss as full fp32 and was three times faster per step. The price is memory: a peak of 33 GiB instead of 16. (The book's reward model code already works this way.) Keeping bf16 and raising the learning rate 10 times also recovered most of the gap, reaching 2.041.
+The standard fix is mixed precision, which stores the weights in fp32 and does the matrix math in bf16. None of this is new: [Micikevicius et al. (2018)](https://arxiv.org/abs/1710.03740) explained why small updates vanish when the weights have too few digits. In my run, it gave the same loss as full fp32 and was three times faster per step. The price is memory: a peak of 33 GiB instead of 16. (The book's reward model code already works this way.) Keeping bf16 and raising the learning rate 10 times also recovered most of the gap, reaching 2.041.
 
 **The lesson:** a learning rate only means something together with the precision of your weights. If you copy one from a config, check the other.
 
-## 2. One epoch beat three
+## 2. One epoch beat three on test loss
 
 Look at the fp32 line again. Its best point is the end of epoch 1, the last moment when every row is still new.
 
 Over the next two epochs, the average training loss improved by 0.22. The test loss got worse by 0.011. That's a small cost, but the direction matters: training loss said "keep going" and test loss said "stop".
 
-**The lesson:** once rows start repeating, training loss partly measures memorizing. Without held-out data, you can't see where that begins.
+But a worse test loss doesn't have to mean worse answers. When [Ouyang et al. (2022)](https://arxiv.org/abs/2203.02155) trained InstructGPT, their SFT models also overfit after one epoch, and people still preferred the answers of models that had trained for longer. I only measured the loss.
+
+**The lesson:** once rows start repeating, training loss partly measures memorizing. Held-out loss shows you where that begins. To decide when to stop, look at real answers too.
 
 ## 3. Extra steps helped only when the rows were new
 
@@ -70,16 +72,18 @@ One more surprise: a single pass over 1,184 rows already gave about 80% of the i
 
 **The lesson:** for a small job like this, spend your effort on more good rows, not on more passes.
 
-## 4. LoRA matched full fine-tuning with half the memory
+## 4. LoRA matched full fine-tuning with far less memory
 
-[LoRA](https://arxiv.org/abs/2106.09685) freezes the model and trains a small add-on next to each weight matrix. I used rank 16 on every linear layer inside the transformer blocks, for one epoch:
+LoRA ([Hu et al., 2022](https://arxiv.org/abs/2106.09685)) freezes the model and trains a small add-on next to each weight matrix. I used rank 16 on every linear layer inside the transformer blocks, for one epoch:
 
 | | Trained weights | Test loss | Peak memory |
 |---|---|---|---|
 | Full fine-tuning | 1,485 million | 2.041 | 16.4 GiB |
 | LoRA | 12 million (0.8%) | 2.042 | 8.2 GiB |
 
-I tried three LoRA learning rates from 1e-4 to 1e-3, and all of them landed within 0.004 of each other. LoRA wasn't faster, though. Each step took about 12% longer, because the full model still runs, plus the add-ons.
+The full run in this table keeps its weights in bf16. Against the fp32 setup from lesson 1, LoRA needs only a quarter of the memory (8.2 GiB instead of 33), but its loss is slightly behind (2.042 against 2.036).
+
+I tried three LoRA learning rates from 1e-4 to 1e-3, and all of them landed within 0.004 of each other. [Schulman and Thinking Machines Lab (2025)](https://thinkingmachines.ai/blog/lora/) tested this at a much larger scale. They also found that LoRA matches full fine-tuning on small and medium datasets, and that it falls behind when there's more data than it can hold. LoRA wasn't faster, though. Each step took about 12% longer, because the full model still runs, plus the add-ons.
 
 **The lesson:** when the job is mostly learning a format from a small dataset, LoRA is a strong first choice. I wouldn't assume the same when there's much more to learn.
 
@@ -87,7 +91,7 @@ I tried three LoRA learning rates from 1e-4 to 1e-3, and all of them landed with
 
 Hiding the user's prompt from the loss is standard practice. I turned it off, and test loss on the answers went from 2.041 to 2.043. Compared row by row, that difference is about the size of the noise.
 
-The likely reason is that answers already make up 63% of the tokens in this dataset. I'd still mask, because it's free. I'd also expect it to matter much more with long prompts and short answers, such as documents or tool outputs, but I haven't tested that.
+The likely reason is that answers already make up 63% of the tokens in this dataset. I'd still mask, because it's free. It can matter more when the answers are short. [Huerta-Enochian and Ko (2024)](https://arxiv.org/abs/2401.13586) found that for such data, giving the prompt a small weight in the loss worked better on some benchmarks than hiding it completely.
 
 **The lesson:** some standard choices matter a lot, and some barely matter for your data. It's cheap to find out which.
 
@@ -95,13 +99,13 @@ The likely reason is that answers already make up 63% of the tokens in this data
 
 - Store the weights in fp32 and do the math in bf16. If memory doesn't allow it, choose the learning rate with rounding in mind.
 - Measure held-out loss every few dozen steps, and keep the best checkpoint.
-- Start with one epoch.
+- Start with one epoch, and compare real answers before training for longer.
 - For a small job, try LoRA first.
 - **Before comparing with someone else's run, compare the loss before any training.** Mine didn't match the public log at first. Nothing had been learned yet, so the optimizer couldn't be the cause. It turned out that a library version was splitting the text differently, and a [small fix](https://github.com/natolambert/rlhf-book/pull/556) is now in the repo.
 
 ## What this doesn't show
 
-This is one model, one dataset and one seed per run. The baseline in lessons 3 to 5 is bf16 weights with a learning rate of 5e-5, not the best setup from lesson 1, and the LoRA add-ons are in fp32. And test loss tells you how well a model predicts human answers, not how good its own answers are. For that, you'd need to judge real generations.
+This is one model, one dataset and one seed per run. The big gaps, like the one in lesson 3, are safe. Small ones, like the 0.011 in lesson 2, could change with another seed. The baseline in lessons 3 to 5 is bf16 weights with a learning rate of 5e-5, not the best setup from lesson 1, and the LoRA add-ons are in fp32. And test loss tells you how well a model predicts human answers, not how good its own answers are. For that, you'd need to judge real generations.
 
 ## Thank you, Nathan
 
@@ -110,3 +114,11 @@ I learned this much because someone took the time to write the book, share worki
 Next in the series: chapter 5, reward models.
 
 *Code, configs and logs: [github.com/AliBuildsAI/rlhf-book-experiments](https://github.com/AliBuildsAI/rlhf-book-experiments/tree/main/01-sft). I ran these experiments with help from Claude Code. This is a personal project, and the views are my own.*
+
+## References
+
+- Hu et al. (2022). [LoRA: Low-Rank Adaptation of Large Language Models](https://arxiv.org/abs/2106.09685). ICLR 2022.
+- Huerta-Enochian and Ko (2024). [Instruction Fine-Tuning: Does Prompt Loss Matter?](https://arxiv.org/abs/2401.13586) EMNLP 2024.
+- Micikevicius et al. (2018). [Mixed Precision Training](https://arxiv.org/abs/1710.03740). ICLR 2018.
+- Ouyang et al. (2022). [Training language models to follow instructions with human feedback](https://arxiv.org/abs/2203.02155). NeurIPS 2022.
+- Schulman and Thinking Machines Lab (2025). [LoRA Without Regret](https://thinkingmachines.ai/blog/lora/). Thinking Machines Lab blog.

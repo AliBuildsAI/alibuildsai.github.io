@@ -32,7 +32,7 @@
 <ul>
 <li><strong>Model:</strong> <a href="https://huggingface.co/Qwen/Qwen3-0.6B-Base">Qwen3 0.6B</a> with one extra linear layer that outputs the reward.</li>
 <li><strong>Data:</strong> about 4,200 pairs from <a href="https://huggingface.co/datasets/argilla/ultrafeedback-binarized-preferences-cleaned">UltraFeedback</a>, where GPT-4 did the judging. Two epochs.</li>
-<li><strong>Tests:</strong> 3,684 unseen pairs from the same dataset (<strong>held-out</strong>), and about 3,000 pairs from <a href="https://arxiv.org/abs/2403.13787">RewardBench</a>, which has other kinds of questions.</li>
+<li><strong>Tests:</strong> 3,684 unseen pairs from the same dataset (<strong>held-out</strong>), and about 3,000 pairs from RewardBench (<a href="https://arxiv.org/abs/2403.13787">Lambert et al., 2024</a>), which has other kinds of questions.</li>
 </ul>
 <p>Accuracy means how often the better answer gets the higher reward. I trained five versions, three times each with different random seeds. That took under 8 GPU hours and about $9.</p>
 <h2 id="1-compare-accuracy-with-a-rule-that-needs-no-model">1. Compare accuracy with a rule that needs no model</h2>
@@ -65,13 +65,14 @@
 </tbody>
 </table></div>
 <p>The model did learn more than length. But when the better answer is the shorter one, it's much weaker. On RewardBench, it drops to 43% there, which is worse than a coin flip.</p>
+<p>This is a known problem. <a href="https://arxiv.org/abs/2310.03716">Singhal et al. (2024)</a> used length alone as the reward in RLHF, and it brought most of the improvement that a real reward model did.</p>
 <p><strong>The lesson:</strong> put the score of the simplest rule next to every accuracy, and split the test set by the shortcut you're worried about.</p>
 <h2 id="2-one-run-per-setting-fooled-me-twice">2. One run per setting fooled me twice</h2>
 <p>At first, I ran each experiment once. Two results stood out on RewardBench. Balancing the training data by length seemed to ruin the model. And 10% wrong labels seemed to <em>improve</em> it. I even had an explanation ready for the first one.</p>
 <p>Then I ran everything twice more, changing only the random seed.</p>
 <figure><picture><source media="(max-width: 600px)" srcset="one_run_phone.png" width="1000" height="1080"><img src="one_run.png" alt="RewardBench accuracy of three runs for each of three settings" width="1800" height="1000"></picture></figure>
 <p>Both surprises were gone. With 10% wrong labels, the same data and settings gave 48%, 62% and 70%.</p>
-<p>The held-out pairs hide this. The three baseline runs were within one point of each other there. On the RewardBench pairs where the better answer is shorter, they were 10 points apart. My guess is that the training data says little about such cases, so the random start decides more.</p>
+<p>The held-out pairs hide this. The three baseline runs were within one point of each other there. On the RewardBench pairs where the better answer is shorter, they were 10 points apart. My guess is that the training data says little about such cases, so the random start decides more. <a href="https://arxiv.org/abs/2312.09244">Eisenstein et al. (2024)</a> describe the same pattern at a larger scale: reward models that agree on familiar data often disagree on new data.</p>
 <p><strong>The lesson:</strong> run a few seeds before you explain a result. For the rest of this post, I only call something a difference if all three runs land on the same side of all three baseline runs, and the gap is more than two standard errors.</p>
 <h2 id="3-balancing-the-data-removed-most-of-the-length-habit">3. Balancing the data removed most of the length habit</h2>
 <p>In this dataset, the better answer is the longer one about twice as often as the shorter one. I took more pairs, dropped some until both cases were equally common, and trained on the same number as before.</p>
@@ -138,7 +139,7 @@
 </tbody>
 </table></div>
 <p>Accuracy improved a little, and the loss improved a lot. After a second pass over the same pairs, the model puts larger gaps between the two rewards without being right more often. That matters in RLHF, because a confident mistake is exactly what the language model can exploit.</p>
-<p>In all three baseline runs, the best validation loss came before the second epoch started. It was the same story <a href="https://alibuildsai.github.io/posts/five-lessons-sft/">in part 1</a>: new rows help more than repeated ones.</p>
+<p>In all three baseline runs, the best validation loss came before the second epoch started. <a href="https://arxiv.org/abs/2203.02155">Ouyang et al. (2022)</a> reported the same for InstructGPT's 6B reward model: several epochs quickly overfit it, so they trained for one. It was the same story <a href="https://alibuildsai.github.io/posts/five-lessons-sft/">in part 1</a>: new rows help more than repeated ones.</p>
 <p><strong>The lesson:</strong> for a reward model, watch the loss and not only the accuracy. Stop when the loss turns.</p>
 <h2 id="what-id-do-in-a-real-project">What I'd do in a real project</h2>
 <ul>
@@ -153,6 +154,13 @@
 <h2 id="thank-you-nathan">Thank you, Nathan</h2>
 <p>As in part 1, all of this starts from Nathan's <a href="https://rlhfbook.com">book</a> and code. If reward models are new to you, read <a href="https://rlhfbook.com/c/05-reward-models">his chapter</a> first. It also covers outcome and process reward models, which I left out here.</p>
 <p><em>Code, configs and results: <a href="https://github.com/AliBuildsAI/rlhf-book-experiments/tree/main/02-reward-models">github.com/AliBuildsAI/rlhf-book-experiments</a>. I ran these experiments with help from Claude Code. This is a personal project, and the views are my own.</em></p>
+<h2 id="references">References</h2>
+<ul>
+<li>Eisenstein et al. (2024). <a href="https://arxiv.org/abs/2312.09244">Helping or Herding? Reward Model Ensembles Mitigate but do not Eliminate Reward Hacking</a>. COLM 2024.</li>
+<li>Lambert et al. (2024). <a href="https://arxiv.org/abs/2403.13787">RewardBench: Evaluating Reward Models for Language Modeling</a>. arXiv:2403.13787.</li>
+<li>Ouyang et al. (2022). <a href="https://arxiv.org/abs/2203.02155">Training language models to follow instructions with human feedback</a>. NeurIPS 2022.</li>
+<li>Singhal et al. (2024). <a href="https://arxiv.org/abs/2310.03716">A Long Way to Go: Investigating Length Correlations in RLHF</a>. COLM 2024.</li>
+</ul>
 </article>
 </main>
 </body>

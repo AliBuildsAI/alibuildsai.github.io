@@ -17,7 +17,7 @@ The training data is pairs of answers to the same question, where one was judged
 
 - **Model:** [Qwen3 0.6B](https://huggingface.co/Qwen/Qwen3-0.6B-Base) with one extra linear layer that outputs the reward.
 - **Data:** about 4,200 pairs from [UltraFeedback](https://huggingface.co/datasets/argilla/ultrafeedback-binarized-preferences-cleaned), where GPT-4 did the judging. Two epochs.
-- **Tests:** 3,684 unseen pairs from the same dataset (**held-out**), and about 3,000 pairs from [RewardBench](https://arxiv.org/abs/2403.13787), which has other kinds of questions.
+- **Tests:** 3,684 unseen pairs from the same dataset (**held-out**), and about 3,000 pairs from RewardBench ([Lambert et al., 2024](https://arxiv.org/abs/2403.13787)), which has other kinds of questions.
 
 Accuracy means how often the better answer gets the higher reward. I trained five versions, three times each with different random seeds. That took under 8 GPU hours and about $9.
 
@@ -35,6 +35,8 @@ So I split the test pairs by length:
 
 The model did learn more than length. But when the better answer is the shorter one, it's much weaker. On RewardBench, it drops to 43% there, which is worse than a coin flip.
 
+This is a known problem. [Singhal et al. (2024)](https://arxiv.org/abs/2310.03716) used length alone as the reward in RLHF, and it brought most of the improvement that a real reward model did.
+
 **The lesson:** put the score of the simplest rule next to every accuracy, and split the test set by the shortcut you're worried about.
 
 ## 2. One run per setting fooled me twice
@@ -47,7 +49,7 @@ Then I ran everything twice more, changing only the random seed.
 
 Both surprises were gone. With 10% wrong labels, the same data and settings gave 48%, 62% and 70%.
 
-The held-out pairs hide this. The three baseline runs were within one point of each other there. On the RewardBench pairs where the better answer is shorter, they were 10 points apart. My guess is that the training data says little about such cases, so the random start decides more.
+The held-out pairs hide this. The three baseline runs were within one point of each other there. On the RewardBench pairs where the better answer is shorter, they were 10 points apart. My guess is that the training data says little about such cases, so the random start decides more. [Eisenstein et al. (2024)](https://arxiv.org/abs/2312.09244) describe the same pattern at a larger scale: reward models that agree on familiar data often disagree on new data.
 
 **The lesson:** run a few seeds before you explain a result. For the rest of this post, I only call something a difference if all three runs land on the same side of all three baseline runs, and the gap is more than two standard errors.
 
@@ -89,7 +91,7 @@ I compared two epochs on 4,200 pairs with one epoch on twice as many. The number
 
 Accuracy improved a little, and the loss improved a lot. After a second pass over the same pairs, the model puts larger gaps between the two rewards without being right more often. That matters in RLHF, because a confident mistake is exactly what the language model can exploit.
 
-In all three baseline runs, the best validation loss came before the second epoch started. It was the same story [in part 1](https://alibuildsai.github.io/posts/five-lessons-sft/): new rows help more than repeated ones.
+In all three baseline runs, the best validation loss came before the second epoch started. [Ouyang et al. (2022)](https://arxiv.org/abs/2203.02155) reported the same for InstructGPT's 6B reward model: several epochs quickly overfit it, so they trained for one. It was the same story [in part 1](https://alibuildsai.github.io/posts/five-lessons-sft/): new rows help more than repeated ones.
 
 **The lesson:** for a reward model, watch the loss and not only the accuracy. Stop when the loss turns.
 
@@ -111,3 +113,10 @@ This is one small model and one dataset, with GPT-4's preferences instead of peo
 As in part 1, all of this starts from Nathan's [book](https://rlhfbook.com) and code. If reward models are new to you, read [his chapter](https://rlhfbook.com/c/05-reward-models) first. It also covers outcome and process reward models, which I left out here.
 
 *Code, configs and results: [github.com/AliBuildsAI/rlhf-book-experiments](https://github.com/AliBuildsAI/rlhf-book-experiments/tree/main/02-reward-models). I ran these experiments with help from Claude Code. This is a personal project, and the views are my own.*
+
+## References
+
+- Eisenstein et al. (2024). [Helping or Herding? Reward Model Ensembles Mitigate but do not Eliminate Reward Hacking](https://arxiv.org/abs/2312.09244). COLM 2024.
+- Lambert et al. (2024). [RewardBench: Evaluating Reward Models for Language Modeling](https://arxiv.org/abs/2403.13787). arXiv:2403.13787.
+- Ouyang et al. (2022). [Training language models to follow instructions with human feedback](https://arxiv.org/abs/2203.02155). NeurIPS 2022.
+- Singhal et al. (2024). [A Long Way to Go: Investigating Length Correlations in RLHF](https://arxiv.org/abs/2310.03716). COLM 2024.
