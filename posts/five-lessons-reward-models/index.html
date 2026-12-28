@@ -25,7 +25,7 @@
 <h1>Five lessons from 15 small reward model runs</h1>
 <p class="subtitle">Notes from the RLHF Book, part 2: reward models</p>
 <p class="date"><time datetime="2026-12-27">December 27, 2026</time></p>
-<p>A reward model scores an answer with one number. In RLHF, a language model is then trained to get a high score. So whatever the reward model wrongly likes, the language model learns to produce.</p>
+<p>A reward model scores an answer with one number. In RLHF, a language model is then trained to get a high score. So whatever the reward model wrongly likes, the language model learns to produce. That's called reward hacking.</p>
 <p>This is part 2 of my notes on Nathan Lambert's <a href="https://rlhfbook.com">RLHF Book</a>. <a href="https://alibuildsai.github.io/posts/five-lessons-sft/">Part 1</a> was about supervised fine-tuning. Here I use the preference reward model from <a href="https://rlhfbook.com/c/05-reward-models">chapter 5</a>, with <a href="https://github.com/natolambert/rlhf-book/tree/main/code/reward_models">Nathan's code</a> and settings as the baseline.</p>
 <h2 id="the-setup-in-one-minute">The setup in one minute</h2>
 <p>The training data is pairs of answers to the same question, where one was judged better. The model scores each answer on its own, and the Bradley-Terry loss pushes the better one's reward above the other's.</p>

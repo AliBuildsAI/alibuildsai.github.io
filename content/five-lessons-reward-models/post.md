@@ -7,7 +7,7 @@ image: one_run.png
 
 *Notes from the RLHF Book, part 2: reward models*
 
-A reward model scores an answer with one number. In RLHF, a language model is then trained to get a high score. So whatever the reward model wrongly likes, the language model learns to produce.
+A reward model scores an answer with one number. In RLHF, a language model is then trained to get a high score. So whatever the reward model wrongly likes, the language model learns to produce. That's called reward hacking.
 
 This is part 2 of my notes on Nathan Lambert's [RLHF Book](https://rlhfbook.com). [Part 1](https://alibuildsai.github.io/posts/five-lessons-sft/) was about supervised fine-tuning. Here I use the preference reward model from [chapter 5](https://rlhfbook.com/c/05-reward-models), with [Nathan's code](https://github.com/natolambert/rlhf-book/tree/main/code/reward_models) and settings as the baseline.
 
